@@ -5108,6 +5108,7 @@ impl PlayerView {
             let f = (pos / len).clamp(0.0, 1.0) as f32;
             bar.min.x + i + f * (bar.width() - 2.0 * i).max(0.0)
         };
+        let fill_end = if art { thumb_x } else { xp };
         if art {
             let ticks: Vec<f32> = self.chart.sections.iter().skip(1).map(|s| bx(s.start)).collect();
             let a = self.art.as_ref().expect("loaded");
@@ -5137,10 +5138,6 @@ impl PlayerView {
                 th.accent,
             );
         }
-        // the part's note density behind the fill: a faint bar per slice of the song, so the busy stretches show
-        // before the playhead reaches them (darker where the amber covers it, lighter on the bare track)
-        let fill_end = if art { thumb_x } else { xp };
-        density(&p, bar, fill_end, &self.chart.gtimes, len, &th);
         // a notch where each section starts, a mark at each end of the loop and a bar between them (whole pixels:
         // pygame draws them square)
         let (one, two) = (px(1.0).max(pixels(1.0)), px(2.0).max(pixels(2.0)));
@@ -5190,6 +5187,10 @@ impl PlayerView {
         } else {
             qrs_ui::keys::thumb(&p, pos2(snap(xp), mid_y(bar)), 26.0);
         }
+        // the part's note density over the seek bar: a faint bar per slice of the song over the footer's full
+        // height, so the busy stretches show before the playhead reaches them (darker where the amber covers it)
+        let band = Rect::from_min_max(pos2(bar.min.x, r.min.y), pos2(bar.max.x, r.max.y));
+        density(&p, band, fill_end, &self.chart.gtimes, len, &th);
         // the section (click it: every section) and bar at the left, the loop in the middle, the time at the right
         let third = snap(bar.width() / 3.0);
         let mut left = self.draw_section_name(ui, bar.min.x, top, third);
@@ -6688,10 +6689,11 @@ fn note_density(times: &[f64], len: f64, bins: usize) -> Vec<u32> {
     counts
 }
 
-/// The note-density histogram behind the seek bar's fill: one faint bar per slice of the song, tallest where the
-/// part is busiest; `fill_end` is where the amber ends, so the bars darken over it and lighten on the bare track.
+/// The note-density histogram behind the seek bar: one faint bar per slice of the song over the full height of
+/// `band`, tallest where the part is busiest; `fill_end` is where the amber ends, so the bars darken over it and
+/// lighten on the bare track.
 fn density(p: &Painter, bar: Rect, fill_end: f32, times: &[f64], len: f64, th: &theme::Theme) {
-    let bw = px(3.0).max(pixels(3.0));
+    let bw = px(6.0).max(pixels(6.0));
     let n = ((bar.width() / bw).floor() as usize).clamp(1, 2048);
     let counts = note_density(times, len, n);
     let top = counts.iter().copied().max().unwrap_or(0);
@@ -6701,13 +6703,15 @@ fn density(p: &Painter, bar: Rect, fill_end: f32, times: &[f64], len: f64, th: &
     let base = snap(bar.max.y);
     let usable = bar.height().max(pixels(1.0));
     let step = bar.width() / n as f32;
-    let over_track = th.text.gamma_multiply(0.30);
-    let over_fill = th.on_accent.gamma_multiply(0.22);
+    // a dimmed track behind the bars so they lift off the footer (the transport cradle and knobs sit behind them)
+    p.rect_filled(bar, 0.0, th.base_lo.gamma_multiply(0.55));
+    let over_track = th.accent.gamma_multiply(0.60);
+    let over_fill = th.on_accent.gamma_multiply(0.40);
     for (i, &c) in counts.iter().enumerate() {
         if c == 0 {
             continue;
         }
-        let f = (c as f32 / top as f32).sqrt();
+        let f = (c as f32 / top as f32).powf(0.6);
         let h = snap(usable * f).max(pixels(1.0));
         let x = snap(bar.min.x + i as f32 * step);
         let w = (snap(step) - pixels(1.0)).max(pixels(1.0));

@@ -163,12 +163,16 @@ fn main() -> anyhow::Result<()> {
         Some((w, h)) => [w as f32, h as f32],
         None => first_size(),
     };
+    // a plain start opens the window maximized (screenshots size the window themselves; drive mode stays off-screen
+    // and doesn't take focus)
+    let maximized = args.size.is_none() && !drive::on();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("quickRS Bristol 2026")
         // (Linux: the desktop matches the window to quickrs.desktop, its name and icon, by this)
         .with_app_id("quickrs")
         .with_inner_size(size)
         .with_min_inner_size([980.0, 574.0])
+        .with_maximized(maximized)
         .with_icon(icon());
     if let Some(r) = &args.resumed {
         if let Some([x, y, w, h]) = r.window {

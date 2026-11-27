@@ -92,6 +92,8 @@ and a white frame around an accented note.
 * `L` loops the section you're in. `\` clears the loop.
 * `PgUp` / `PgDn` go to the previous or next section. Click the section name
   over the seek bar for a list.
+* Behind the seek bar's amber fill, faint bars show the part's note density, so
+  the busy stretches are visible before the playhead reaches them.
 * `=` and `Ctrl+=` speed up and slow down, 25% to 150%. The pitch stays the
   same.
 
@@ -199,10 +201,9 @@ down-strums count, while a wrong shape doesn't.
 For good scoring, [calibrate your input](AUDIO-SETUP.md#calibrating-your-input)
 and check [timing](AUDIO-SETUP.md#timing).
 
-While playing a bass part, the header's status line shows the live pocket: the
-average offset and spread (`pocket +12 ±8 ms`) from up to the latest eight
-clear notes, coloured green in pocket, amber close and red off. In full screen
-it moves to a small plate under the streak; no take is needed.
+While playing a bass part, a large live bar chart overlays the top of the note
+area. Each bar is one of the latest clear notes: early below zero, late above;
+the average offset and spread are shown above it. No take is needed.
 
 
 ### Takes

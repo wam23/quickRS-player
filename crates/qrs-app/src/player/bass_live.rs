@@ -1,6 +1,6 @@
 //! The live pocket: how far the last few right notes sat from the beat, while a bass part plays.
 
-use eframe::egui::{Align2, Color32, Painter, Rect, pos2, vec2};
+use eframe::egui::{Align2, Color32, Painter, Rect, Stroke, pos2, vec2};
 use qrs_analysis::detect::{Judgement, NoteGroup};
 use qrs_ui::paint;
 use qrs_ui::theme::t;
@@ -15,6 +15,7 @@ const MIN_NOTES: usize = 3;
 pub(super) struct Timing {
     pub mean_ms: f64,
     pub spread_ms: f64,
+    pub values_ms: Vec<f64>,
 }
 
 pub(super) fn timing(groups: &[NoteGroup], now: f64) -> Option<Timing> {
@@ -33,14 +34,15 @@ pub(super) fn timing(groups: &[NoteGroup], now: f64) -> Option<Timing> {
     if notes.len() < MIN_NOTES {
         return None;
     }
-    let mean_ms = notes.iter().map(|n| n.1).sum::<f64>() / notes.len() as f64;
-    let spread_ms = (notes.iter().map(|n| (n.1 - mean_ms).powi(2)).sum::<f64>() / notes.len() as f64).sqrt();
-    Some(Timing { mean_ms, spread_ms })
-}
-
-/// The header strip's one line: `pocket +12 ±8 ms`.
-pub(super) fn line(timing: &Timing) -> String {
-    format!("pocket {:+.0} ±{:.0} ms", timing.mean_ms, timing.spread_ms)
+    let values_ms: Vec<f64> = notes.iter().map(|n| n.1).collect();
+    let mean_ms = values_ms.iter().sum::<f64>() / values_ms.len() as f64;
+    let spread_ms =
+        (values_ms.iter().map(|v| (v - mean_ms).powi(2)).sum::<f64>() / values_ms.len() as f64).sqrt();
+    Some(Timing {
+        mean_ms,
+        spread_ms,
+        values_ms,
+    })
 }
 
 /// The mean's colour: in pocket, within a perfect's reach, or off.
@@ -55,27 +57,40 @@ pub(super) fn mood(mean_ms: f64) -> Color32 {
     }
 }
 
-/// The full screen's plate under the streak: the mean big, the spread beside it.
+fn graph_y(ms: f64, zero: f32, half_height: f32) -> f32 {
+    zero - (ms.clamp(-100.0, 100.0) / 100.0) as f32 * half_height
+}
+
+/// A large recent-note timing chart over the top of the playing area.
 pub(super) fn draw(p: &Painter, well: Rect, timing: &Timing) {
     let th = t();
-    let plate = Rect::from_min_size(
-        pos2(well.min.x + px(16.0), well.min.y + px(58.0)),
-        vec2(px(190.0), px(50.0)),
+    let width = well.width().min(px(820.0));
+    let height = px(176.0);
+    let plate = Rect::from_center_size(
+        pos2(well.center().x, well.min.y + px(18.0) + height / 2.0),
+        vec2(width, height),
     );
-    paint::floating(p, plate, Some(12.0));
+    paint::floating(p, plate, Some(16.0));
+    let state = if timing.mean_ms.abs() <= qrs_analysis::take::ON_TIME_MS {
+        "IN POCKET"
+    } else if timing.mean_ms < 0.0 {
+        "EARLY"
+    } else {
+        "LATE"
+    };
     caps(
         p,
-        "POCKET",
-        pos2(plate.min.x + px(14.0), plate.min.y + px(15.0)),
-        9.5,
+        "BASS POCKET",
+        pos2(plate.min.x + px(20.0), plate.min.y + px(21.0)),
+        10.0,
         Align2::LEFT_CENTER,
         None,
     );
     txt(
         p,
         &format!("{:+.0} ms", timing.mean_ms),
-        pos2(plate.min.x + px(14.0), plate.min.y + px(34.0)),
-        18.0,
+        pos2(plate.min.x + px(158.0), plate.min.y + px(21.0)),
+        22.0,
         mood(timing.mean_ms),
         800,
         Align2::LEFT_CENTER,
@@ -83,9 +98,75 @@ pub(super) fn draw(p: &Painter, well: Rect, timing: &Timing) {
     );
     txt(
         p,
-        &format!("±{:.0} ms", timing.spread_ms),
-        pos2(plate.max.x - px(14.0), plate.min.y + px(34.0)),
-        11.0,
+        &format!(
+            "{state}  ·  spread ±{:.0} ms  ·  {} notes",
+            timing.spread_ms,
+            timing.values_ms.len()
+        ),
+        pos2(plate.max.x - px(20.0), plate.min.y + px(21.0)),
+        12.0,
+        th.caption,
+        600,
+        Align2::RIGHT_CENTER,
+        None,
+    );
+
+    let graph = Rect::from_min_max(
+        pos2(plate.min.x + px(66.0), plate.min.y + px(49.0)),
+        pos2(plate.max.x - px(20.0), plate.max.y - px(27.0)),
+    );
+    let zero = graph.center().y;
+    let half_height = graph.height() / 2.0;
+    for value in [100.0, 0.0, -100.0] {
+        let y = graph_y(value, zero, half_height);
+        p.line_segment(
+            [pos2(graph.min.x, y), pos2(graph.max.x, y)],
+            Stroke::new(
+                px(if value == 0.0 { 1.5 } else { 0.8 }),
+                if value == 0.0 { th.text_2 } else { th.line },
+            ),
+        );
+        txt(
+            p,
+            &format!("{value:+.0}"),
+            pos2(graph.min.x - px(10.0), y),
+            9.0,
+            th.caption,
+            600,
+            Align2::RIGHT_CENTER,
+            None,
+        );
+    }
+    let slot = graph.width() / timing.values_ms.len() as f32;
+    let bar_width = (slot * 0.56).min(px(38.0)).max(px(4.0));
+    for (i, value) in timing.values_ms.iter().enumerate() {
+        let x = graph.min.x + (i as f32 + 0.5) * slot;
+        let y = graph_y(*value, zero, half_height);
+        let (top, bottom) = if *value > 0.0 {
+            (y, zero)
+        } else if *value < 0.0 {
+            (zero, y)
+        } else {
+            (zero - px(1.0), zero + px(1.0))
+        };
+        let bar = Rect::from_min_max(pos2(x - bar_width / 2.0, top), pos2(x + bar_width / 2.0, bottom));
+        p.rect_filled(bar, px(4.0), mood(*value));
+    }
+    txt(
+        p,
+        "OLDER",
+        pos2(graph.min.x, plate.max.y - px(12.0)),
+        9.0,
+        th.caption,
+        600,
+        Align2::LEFT_CENTER,
+        None,
+    );
+    txt(
+        p,
+        "NOW",
+        pos2(graph.max.x, plate.max.y - px(12.0)),
+        9.0,
         th.caption,
         600,
         Align2::RIGHT_CENTER,
@@ -131,14 +212,14 @@ mod tests {
         let result = timing(&groups, 10.0).unwrap();
         assert_eq!(result.mean_ms, 5.5); // the latest eight hits: 2..9 ms
         assert!((result.spread_ms - 2.291).abs() < 0.001);
+        assert_eq!(result.values_ms, (2..10).map(f64::from).collect::<Vec<_>>());
     }
 
     #[test]
-    fn line_names_the_window() {
-        let t = Timing {
-            mean_ms: 12.4,
-            spread_ms: 7.6,
-        };
-        assert_eq!(line(&t), "pocket +12 ±8 ms");
+    fn graph_y_centres_zero_and_clamps_the_range() {
+        assert_eq!(graph_y(0.0, 50.0, 40.0), 50.0);
+        assert_eq!(graph_y(100.0, 50.0, 40.0), 10.0);
+        assert_eq!(graph_y(-100.0, 50.0, 40.0), 90.0);
+        assert_eq!(graph_y(200.0, 50.0, 40.0), 10.0);
     }
 }

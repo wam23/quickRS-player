@@ -3605,13 +3605,6 @@ impl PlayerView {
         for a in tab_acts {
             self.tab_act(a);
         }
-        if self.tab_full
-            && self.hw_on
-            && !self.overlay_up()
-            && let Some(p) = self.bass_pocket()
-        {
-            bass_live::draw(ui.painter(), well, &p);
-        }
         self.draw_coach_well(ui, well); // (a theory page over the tab, or a lesson's callouts on it)
         if theme::classic() {
             self.draw_zoom_hud(ui, well); // (the Python app's look: no toolbar, the zoom's HUD)
@@ -3628,6 +3621,11 @@ impl PlayerView {
             self.draw_aside(ui, st, aside, now);
         }
         self.draw_states(ui, well);
+        if !self.overlay_up()
+            && let Some(pocket) = self.bass_pocket()
+        {
+            bass_live::draw(ui.painter(), well, &pocket);
+        }
         let strip = self.draw_review_strip(ui, well);
         let plate = self.draw_continuous(ui, well, strip.map(|r| r.min.y));
         // continuous mode's score panel, beside the strip (or the passes' plate)
@@ -3771,7 +3769,18 @@ impl PlayerView {
         // is cut short (…) before the star goes
         let star_r = px(12.0);
         let star_room = snap(2.0 * star_r + px(14.0));
-        let title_max = snap(tw - star_room).max(pixels(40.0));
+        // the song's key in brackets behind the title ("(E major)"), in a lighter weight: guessed from all its parts'
+        // notes (`keyguess::parts_key`); a narrow window leaves it out
+        let key = self
+            .chart
+            .key
+            .map(qrs_analysis::keyguess::key_label)
+            .map(|k| format!("({k})"));
+        let key_style = Style::new(18.0, 700, th.text_2);
+        let key_w = key.as_ref().map_or(0.0, |k| text::width(&ctx, k, key_style));
+        let key_room = snap(key_w + px(10.0));
+        let show_key = key.is_some() && ipx(tw - star_room) > ipx(key_room + px(60.0));
+        let title_max = snap(tw - star_room - if show_key { key_room } else { 0.0 }).max(pixels(40.0));
         let tr = txt(
             &p,
             &self.entry.display_title(),
@@ -3782,6 +3791,24 @@ impl PlayerView {
             Align2::LEFT_TOP,
             Some(title_max),
         );
+        let mut after = tr.max.x;
+        if let Some(key) = &key
+            && show_key
+        {
+            let r = txt(
+                &p,
+                key,
+                pos2(snap(tr.max.x + px(8.0)), tr.max.y),
+                18.0,
+                th.text_2,
+                700,
+                Align2::LEFT_BOTTOM,
+                Some(key_w + px(2.0)),
+            );
+            after = r.max.x;
+            interact(ui, r, "hdr-key", Sense::hover())
+                .on_hover_text("The song's key, guessed from all its parts' notes");
+        }
         // (P37.6b: a line cut short ("Here Without…") says itself in full on hover)
         let cut_tip = |ui: &Ui, r: Rect, full: &str, st: Style, max: f32, id: &str| {
             if text::width(&ctx, full, st) > max + 0.5 {
@@ -3798,7 +3825,7 @@ impl PlayerView {
         );
         {
             let fav = st.userdata.is_favorite(&self.ids);
-            let c = ipos(tr.max.x + px(12.0) + star_r, mid_y(tr) + px(1.0));
+            let c = ipos(after + px(12.0) + star_r, mid_y(tr) + px(1.0));
             let hit = Rect::from_center_size(c, Vec2::splat(2.0 * star_r + px(10.0)));
             let resp = interact(ui, hit, "player-fav", Sense::click());
             crate::library::draw_star(&p, c, if resp.hovered() { star_r * 1.12 } else { star_r }, fav);
@@ -4366,9 +4393,6 @@ impl PlayerView {
                     }
                 }
             }
-        }
-        if let Some(p) = self.bass_pocket() {
-            items.push(It::Text(bass_live::line(&p), bass_live::mood(p.mean_ms), 700));
         }
         // what's away from normal: easier, the sync and the guitar's timing
         if self.mastery < 0.999 {
@@ -5110,6 +5134,10 @@ impl PlayerView {
                 th.accent,
             );
         }
+        // the part's note density behind the fill: a faint bar per slice of the song, so the busy stretches show
+        // before the playhead reaches them (darker where the amber covers it, lighter on the bare track)
+        let fill_end = if art { thumb_x } else { xp };
+        density(&p, bar, fill_end, &self.chart.gtimes, len, &th);
         // a notch where each section starts, a mark at each end of the loop and a bar between them (whole pixels:
         // pygame draws them square)
         let (one, two) = (px(1.0).max(pixels(1.0)), px(2.0).max(pixels(2.0)));
@@ -6632,9 +6660,66 @@ fn techify(arr: &mut Arrangement, kind: &str, t0: f64, t1: f64) {
     }
 }
 
+/// How many of a song's notes fall in each of `bins` equal slices of its length (the seek bar's histogram).
+/// `times` is sorted, as `Chart::gtimes` is; times past the end count in the last slice.
+fn note_density(times: &[f64], len: f64, bins: usize) -> Vec<u32> {
+    let mut counts = vec![0u32; bins];
+    if bins == 0 || len <= 0.0 {
+        return counts;
+    }
+    let step = len / bins as f64;
+    let mut i = 0;
+    for (b, n) in counts.iter_mut().enumerate() {
+        let end = if b + 1 == bins {
+            f64::INFINITY
+        } else {
+            (b + 1) as f64 * step
+        };
+        while i < times.len() && times[i] < end {
+            if times[i] >= 0.0 {
+                *n += 1;
+            }
+            i += 1;
+        }
+    }
+    counts
+}
+
+/// The note-density histogram behind the seek bar's fill: one faint bar per slice of the song, tallest where the
+/// part is busiest; `fill_end` is where the amber ends, so the bars darken over it and lighten on the bare track.
+fn density(p: &Painter, bar: Rect, fill_end: f32, times: &[f64], len: f64, th: &theme::Theme) {
+    let bw = px(3.0).max(pixels(3.0));
+    let n = ((bar.width() / bw).floor() as usize).clamp(1, 2048);
+    let counts = note_density(times, len, n);
+    let top = counts.iter().copied().max().unwrap_or(0);
+    if top == 0 {
+        return;
+    }
+    let base = snap(bar.max.y);
+    let usable = bar.height().max(pixels(1.0));
+    let step = bar.width() / n as f32;
+    let over_track = th.text.gamma_multiply(0.30);
+    let over_fill = th.on_accent.gamma_multiply(0.22);
+    for (i, &c) in counts.iter().enumerate() {
+        if c == 0 {
+            continue;
+        }
+        let f = (c as f32 / top as f32).sqrt();
+        let h = snap(usable * f).max(pixels(1.0));
+        let x = snap(bar.min.x + i as f32 * step);
+        let w = (snap(step) - pixels(1.0)).max(pixels(1.0));
+        let ink = if x + w / 2.0 < fill_end {
+            over_fill
+        } else {
+            over_track
+        };
+        p.rect_filled(Rect::from_min_size(pos2(x, snap(base - h)), vec2(w, h)), 0.0, ink);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::written_tuning;
+    use super::{note_density, written_tuning};
 
     #[test]
     fn tunings_are_written_as_books_write_them() {
@@ -6664,6 +6749,22 @@ mod tests {
         // a 4-string bass in D standard
         assert_eq!(written_tuning(&[-2; 4], 4, &[26, 31, 36, 41]).0, 2);
     }
+
+    #[test]
+    fn note_density_bins_the_part_over_the_song() {
+        // nothing to show, and a song with no length
+        assert_eq!(note_density(&[], 10.0, 4), [0, 0, 0, 0]);
+        assert_eq!(note_density(&[1.0], 0.0, 4), [0, 0, 0, 0]);
+        // three notes in four slices of ten seconds
+        assert_eq!(note_density(&[0.5, 2.5, 7.5], 10.0, 4), [1, 1, 0, 1]);
+        // a note on a boundary belongs to the slice it starts
+        assert_eq!(note_density(&[2.5], 10.0, 4), [0, 1, 0, 0]);
+        // notes past the end (and before the start) pile up at the ends they belong to
+        assert_eq!(note_density(&[-1.0, 12.0, 14.0], 10.0, 4), [0, 0, 0, 2]);
+        // one bin takes them all
+        assert_eq!(note_density(&[1.0, 2.0, 3.0], 10.0, 1), [3]);
+    }
+
     use super::snap_at;
 
     #[test]

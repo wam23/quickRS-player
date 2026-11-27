@@ -474,6 +474,7 @@ The programs are in `target/release`: `quickrs.exe` (the player),
 `quickRS Converter.exe`).
 
 On macOS you need Rust (rustup) and Xcode or its Command Line Tools.
+`tools/mac/dev-run.sh` builds and starts quickRS from the working tree for a quick check;
 `bash tools/mac/bundle.sh` builds the universal `quickRS.app` and its zip and
 `.dmg` into `dist/mac/`; step by step in [docs/BUILDING-macOS.md](docs/BUILDING-macOS.md).
 `.github/workflows/release-mac.yml` builds the same on GitHub's Macs.

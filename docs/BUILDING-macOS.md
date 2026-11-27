@@ -28,11 +28,17 @@ cd quickRS-player
 export LIBCLANG_PATH="$(xcode-select -p)/usr/lib"    # bindgen (the time stretcher's C++ binding) needs libclang
 cargo test --workspace                                # about 480 tests; a few minutes the first time
 cargo run --release -p qrs-app                        # starts quickRS
+tools/mac/dev-run.sh                                  # the working tree, optimised and incremental: the usual dev run
 ```
+
+`tools/mac/dev-run.sh` finds libclang itself, rebuilds only what changed after the first run, and passes any
+argument on to quickRS (`--gallery`, `--silent`); `--debug` is the quickest rebuild, with a slow UI.
 
 `cargo run --release -p qrs-cli -- --help` shows the command-line tools (`devices` lists your audio inputs).
 
 A bare binary run from Terminal borrows Terminal's microphone permission; the bundled app below asks for its own.
+`tools/mac/dev-run.sh` therefore wraps its build in a small app too, ad hoc signed and opened like the release; `--no-app`
+runs the binary bare, which is quicker but gets silence unless the terminal itself has the microphone.
 
 ## Build the release (universal app, zip, dmg)
 

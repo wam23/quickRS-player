@@ -77,6 +77,9 @@ inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
+# release strips its binaries; a dev build does not need to, and stripping here only made cargo warn about
+# rust-objcopy when the installed toolchain cannot load its own libLLVM.
+strip = false
 
 # asio-sys with one addition (D186, issue #1): a process can be told which ASIO drivers it may see and load, so
 # quickRS loads only drivers a helper process loaded safely first. Remove when upstream has something like it.

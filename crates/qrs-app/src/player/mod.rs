@@ -6693,7 +6693,7 @@ fn note_density(times: &[f64], len: f64, bins: usize) -> Vec<u32> {
 /// `band`, tallest where the part is busiest; `fill_end` is where the amber ends, so the bars darken over it and
 /// lighten on the bare track.
 fn density(p: &Painter, bar: Rect, fill_end: f32, times: &[f64], len: f64, th: &theme::Theme) {
-    let bw = px(6.0).max(pixels(6.0));
+    let bw = px(20.0).max(pixels(20.0));
     let n = ((bar.width() / bw).floor() as usize).clamp(1, 2048);
     let counts = note_density(times, len, n);
     let top = counts.iter().copied().max().unwrap_or(0);

@@ -201,9 +201,9 @@ down-strums count, while a wrong shape doesn't.
 For good scoring, [calibrate your input](AUDIO-SETUP.md#calibrating-your-input)
 and check [timing](AUDIO-SETUP.md#timing).
 
-While playing a bass part, a large live bar chart overlays the top of the note
-area. Each bar is one of the latest clear notes: early below zero, late above;
-the average offset and spread are shown above it. No take is needed.
+While playing a bass part, a floating pocket meter sits over the top of the
+note area. It shows early/on-time/late, the average offset and spread from up
+to the latest eight clear notes; no take is needed.
 
 
 ### Takes

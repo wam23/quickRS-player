@@ -199,6 +199,7 @@ mod tests {
             last_check: 0.0,
             repeats: HashSet::new(),
             ringing: vec![],
+            bends: vec![],
         }
     }
 

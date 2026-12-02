@@ -233,6 +233,7 @@ impl Run {
     }
 
     /// What it says, in a line (the result's words), for the guitar run (strum on the clicks).
+    #[cfg(test)]
     pub fn words(&self) -> String {
         self.words_for(false)
     }
@@ -411,6 +412,7 @@ impl Say {
 
 /// Plucks against clicks: the estimate, and whether it's trusted (at least `NEED` clicks hit, its interval within
 /// `MAX_CI`, its size within `SANE_OFFSET`).
+#[cfg(test)]
 pub fn measure(clicks: &[f64], plucks: &[f64], skip: usize) -> Run {
     measure_for(clicks, plucks, skip, SANE_OFFSET)
 }

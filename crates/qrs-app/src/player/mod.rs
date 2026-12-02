@@ -601,6 +601,10 @@ pub struct PlayerView {
     pub nbn: bool,
     /// The note the song is stopped at, waiting for you.
     waiting: Option<notebynote::Waiting>,
+    /// A long gap's next note while asking whether to skip; Esc suppresses this same gap.
+    skip_prompt: Option<f64>,
+    skip_prompt_dismissed: Option<f64>,
+    skip_prompt_pending: Option<(f64, Instant)>,
     /// The jewel lamp's light as drawn (0 off, 1 on, up to 2 breathing).
     nbn_lit: f32,
     pub tab: TabView,
@@ -880,6 +884,9 @@ impl PlayerView {
             take: None,
             nbn: false,
             waiting: None,
+            skip_prompt: None,
+            skip_prompt_dismissed: None,
+            skip_prompt_pending: None,
             nbn_lit: 0.0,
             tab: TabView::shaped(
                 (st.config.f64("tab_width", 1.0) as f32).clamp(WIDTH_K.0, WIDTH_K.1),
@@ -1082,6 +1089,9 @@ impl PlayerView {
         // (a count-in running goes on from the new place: rules.rs)
         self.sec_jump = None;
         self.loop_prev = None;
+        self.skip_prompt = None;
+        self.skip_prompt_dismissed = None;
+        self.skip_prompt_pending = None;
         self.take_listen_stop(); // (listening back is over the take's own place)
         let time = time.clamp(0.0, self.transport.duration());
         self.transport.seek(time);
@@ -2489,6 +2499,27 @@ impl PlayerView {
 
     /// Keys and the wheel.
     pub fn handle(&mut self, st: &mut AppState, ev: &Event) {
+        if let Some(next) = self.skip_prompt {
+            match ev {
+                Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                } => {
+                    self.skip_prompt_dismissed = Some(next);
+                    self.skip_prompt = None;
+                }
+                Event::Key {
+                    key: Key::Enter | Key::Space,
+                    pressed: true,
+                    ..
+                } => {
+                    self.skip_to_next();
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.board_key(st, ev) {
             return;
         }
@@ -2741,6 +2772,43 @@ impl PlayerView {
             self.transport.pause(); // pausing steps back to the heard position: pin it to the end
             let d = self.transport.duration();
             self.transport.seek(d);
+        }
+        if self.transport.playing() {
+            let now = self.now();
+            let i = self.chart.gtimes.partition_point(|&t| t <= now + 0.002);
+            let end = self.transport.duration() - self.offset;
+            let next = self
+                .chart
+                .gtimes
+                .get(i)
+                .copied()
+                .filter(|&t| t <= end)
+                .unwrap_or(end);
+            if self.skip_prompt.is_some_and(|prompt| prompt != next) {
+                self.skip_prompt = None;
+            }
+            if self.skip_prompt == Some(next) {
+                self.skip_prompt_pending = None;
+            } else if self.skip_prompt_dismissed == Some(next) {
+                self.skip_prompt_pending = None;
+            } else {
+                match self.skip_prompt_pending {
+                    Some((pending, since)) if pending == next => {
+                        if since.elapsed() >= Duration::from_secs(1) {
+                            self.skip_prompt_pending = None;
+                            if next - now >= 10.0 {
+                                self.skip_prompt = Some(next);
+                            } else {
+                                self.skip_prompt_dismissed = Some(next);
+                            }
+                        }
+                    }
+                    _ => self.skip_prompt_pending = Some((next, Instant::now())),
+                }
+            }
+        } else {
+            self.skip_prompt = None;
+            self.skip_prompt_pending = None;
         }
         let ended_now = !self.transport.playing() && self.transport.finished() && !self.recorded;
         // (a closed results card comes back when a new run ends)
@@ -3711,6 +3779,9 @@ impl PlayerView {
             let snap = st.pedal().state();
             let pedal = st.pedal();
             self.mg_view.ui(ui, area, &snap, pedal, &mut self.mg_lcd);
+        }
+        if self.skip_prompt.is_some() {
+            self.draw_skip_prompt(ui, area);
         }
         let acts = std::mem::take(&mut self.acts);
         for a in acts {
@@ -5985,6 +6056,73 @@ impl PlayerView {
     /// The results card or the review is up, over the blurred player.
     fn overlay_up(&self) -> bool {
         self.review_open() || self.summary_up()
+    }
+
+    fn skip_to_next(&mut self) {
+        let Some(next) = self.skip_prompt.take() else {
+            return;
+        };
+        self.seek((next - 3.0 + self.offset).max(0.0));
+        self.skip_prompt_dismissed = Some(next);
+    }
+
+    fn draw_skip_prompt(&mut self, ui: &Ui, area: Rect) {
+        let p = ui.painter();
+        let th = t();
+        p.rect_filled(area, 0.0, Color32::from_black_alpha(150));
+        let _modal = interact(ui, area, "skip-prompt-modal", Sense::click());
+        let panel = Rect::from_center_size(area.center(), vec2(px(390.0), px(178.0)));
+        paint::floating(p, panel, Some(24.0));
+        txt(
+            p,
+            "Long pause ahead",
+            pos2(panel.center().x, panel.min.y + px(35.0)),
+            20.0,
+            th.text,
+            800,
+            Align2::CENTER_CENTER,
+            None,
+        );
+        let end = self.transport.duration() - self.offset;
+        txt(
+            p,
+            if self.skip_prompt.is_some_and(|next| (next - end).abs() < 0.002) {
+                "Skip to 3 seconds before the song ends?"
+            } else {
+                "Skip to 3 seconds before the next note?"
+            },
+            pos2(panel.center().x, panel.min.y + px(68.0)),
+            13.0,
+            th.caption,
+            500,
+            Align2::CENTER_CENTER,
+            None,
+        );
+        let button = Rect::from_center_size(
+            pos2(panel.center().x, panel.min.y + px(119.0)),
+            vec2(px(132.0), px(38.0)),
+        );
+        let style = ButtonStyle {
+            active: false,
+            enabled: true,
+            size: 14.0,
+            r: Some(12.0),
+            align: widgets::Align::Split,
+            ..Default::default()
+        };
+        if widgets::button(ui, button, "skip-prompt-ok", "Skip", "Enter", style).clicked() {
+            self.skip_to_next();
+        }
+        txt(
+            p,
+            "Space to skip  ·  Esc to keep playing",
+            pos2(panel.center().x, panel.max.y - px(8.0)),
+            11.0,
+            th.caption,
+            500,
+            Align2::CENTER_BOTTOM,
+            None,
+        );
     }
 
     /// The results are up: the song ran to its end with something played.

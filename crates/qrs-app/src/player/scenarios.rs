@@ -377,6 +377,78 @@ fn countdown_off_never_counts_in() {
 }
 
 #[test]
+fn long_note_gaps_prompt_and_space_skips_to_three_seconds_before() {
+    let mut h = H::with(|c| c.set("countdown", false));
+    h.p.chart.gtimes = vec![0.0, 12.0, 20.0];
+
+    h.tick(0.1);
+    assert!(
+        h.p.skip_prompt.is_none(),
+        "wait one second before showing the prompt"
+    );
+    h.p.skip_prompt_pending = Some((12.0, Instant::now() - Duration::from_secs(1)));
+    h.tick(0.1);
+    assert_eq!(h.p.skip_prompt, Some(12.0));
+    h.key(Key::Space);
+
+    assert!(
+        (h.now() - 9.0).abs() < 0.01,
+        "skip lands three seconds before the note"
+    );
+    assert!(h.playing(), "skipping keeps playback running");
+    assert!(h.p.skip_prompt.is_none());
+}
+
+#[test]
+fn a_gap_under_ten_seconds_after_the_wait_does_not_offer_a_skip() {
+    let mut h = H::with(|c| c.set("countdown", false));
+    h.p.chart.gtimes = vec![0.0, 10.5, 20.0];
+    h.tick(0.1);
+    h.p.transport.hold(Some(0.7));
+    h.p.skip_prompt_pending = Some((10.5, Instant::now() - Duration::from_secs(1)));
+
+    h.tick(0.1);
+
+    assert!(h.p.skip_prompt.is_none());
+    assert_eq!(h.p.skip_prompt_dismissed, Some(10.5));
+}
+
+#[test]
+fn escape_cancels_a_gap_prompt_without_pausing_or_reopening_it() {
+    let mut h = H::with(|c| c.set("countdown", false));
+    h.p.chart.gtimes = vec![0.0, 12.0, 20.0];
+
+    h.tick(0.1);
+    h.p.skip_prompt_pending = Some((12.0, Instant::now() - Duration::from_secs(1)));
+    h.tick(0.1);
+    assert_eq!(h.p.skip_prompt, Some(12.0));
+    h.key(Key::Escape);
+    h.tick(1.0);
+
+    assert!(h.p.skip_prompt.is_none());
+    assert!(h.playing(), "cancel leaves playback running");
+}
+
+#[test]
+fn the_last_long_gap_can_skip_to_three_seconds_before_song_end() {
+    let mut h = H::with(|c| c.set("countdown", false));
+    h.p.chart.gtimes = vec![0.0, 20.0];
+    h.p.seek(40.0);
+
+    h.tick(0.1);
+    h.p.skip_prompt_pending = Some((66.0, Instant::now() - Duration::from_secs(1)));
+    h.tick(0.1);
+    assert_eq!(h.p.skip_prompt, Some(66.0));
+    h.key(Key::Space);
+
+    assert!(
+        (h.now() - 63.0).abs() < 0.01,
+        "skip lands three seconds before song end"
+    );
+    assert!(h.playing());
+}
+
+#[test]
 fn opened_paused_with_the_countdown_off_waits_for_play() {
     let mut h = H::with(|c| c.set("countdown", false));
     h.p.open_paused();
